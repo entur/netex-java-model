@@ -1,4 +1,4 @@
-name: Build and Deploy
+name: Build
 on:
   push:
     branches:
@@ -9,8 +9,6 @@ on:
 jobs:
   maven-verify:
     runs-on: ubuntu-26.04
-    outputs:
-      version: ${{ steps.get-version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,13 +31,6 @@ jobs:
             ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
             ${{ runner.os }}-maven-
             ${{ runner.os }}-
-
-      - name: Get version from pom.xml
-        id: get-version
-        run: |
-          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Detected version: $VERSION"
 
       - name: Run maven build
         run: mvn package
@@ -66,16 +57,3 @@ jobs:
         with:
           name: build-artifacts
           path: target/*.jar
-
-  publish-snapshot:
-    name: Publish snapshot to Maven Central
-    if: github.repository_owner == 'entur' && github.event_name == 'push' && github.ref == 'refs/heads/master'
-    needs: maven-verify
-    uses: ./.github/workflows/maven-jreleaser-release.yml
-    with:
-      version: ${{ needs.maven-verify.outputs.version }}
-      snapshot: true
-      skip_version_update: true
-      java_version: 21
-      java_distribution: temurin
-    secrets: inherit
