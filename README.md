@@ -21,43 +21,31 @@ This library downloads the NeTEx XSD files from the [NeTEx repository](https://g
 
 ## Usage
 
-### Release (Maven Central)
+[![Maven Central](https://img.shields.io/maven-central/v/org.entur/netex2-java-model)](https://central.sonatype.com/artifact/org.entur/netex2-java-model)
 
 ```xml
 <dependency>
     <groupId>org.entur</groupId>
     <artifactId>netex2-java-model</artifactId>
-    <version>LATEST</version>
+    <version>VERSION</version>
 </dependency>
 ```
 
-See [Maven Central](https://central.sonatype.com/artifact/org.entur/netex2-java-model) for the latest released version.
+## Releasing
 
-### Snapshot
+Pushes to `master` only build. To publish a release to Maven Central, open
+[Actions > Release to Maven Central](https://github.com/entur/netex-java-model/actions/workflows/release.yml),
+click **Run workflow** and choose the increment:
 
-Snapshots are published to the Sonatype snapshot repository. Add the repository to your `pom.xml`:
+| From `1.2.3-SNAPSHOT` | Releases | Next version |
+|---|---|---|
+| `patch` (default) | 1.2.3 | 1.2.4-SNAPSHOT |
+| `minor` | 1.3.0 | 1.3.1-SNAPSHOT |
+| `major` | 2.0.0 | 2.0.1-SNAPSHOT |
 
-```xml
-<repositories>
-    <repository>
-        <id>sonatype-snapshots</id>
-        <url>https://central.sonatype.com/repository/maven-snapshots</url>
-        <snapshots>
-            <enabled>true</enabled>
-        </snapshots>
-    </repository>
-</repositories>
-```
+The workflow commits both versions to `master` and tags the release. Do not change the version in `pom.xml` by hand.
 
-Then add the dependency with the snapshot version:
-
-```xml
-<dependency>
-    <groupId>org.entur</groupId>
-    <artifactId>netex2-java-model</artifactId>
-    <version>LATEST-SNAPSHOT</version>
-</dependency>
-```
+The NeTEx 1.x model (`netex-java-model` 2.0.15.x and 2.0.16.x) is released from the `v2.0.15` and `v2.0.16` branches. Choose the branch in **Use workflow from**. Each run releases the next fourth digit, for example 2.0.16.4.
 
 ## Building from Source
 

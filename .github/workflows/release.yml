@@ -1,0 +1,65 @@
+name: Release to Maven Central
+
+# Manual release. Pushes to master only build; run this to publish to Maven Central.
+on:
+  workflow_dispatch:
+    inputs:
+      next_version:
+        description: "Increment to apply to the version in pom.xml"
+        required: true
+        default: patch
+        type: choice
+        options: [patch, minor, major]
+
+jobs:
+  publish-release:
+    if: github.ref == 'refs/heads/master'
+    name: Publish release to maven central
+    permissions:
+      contents: write # push the version commits and the tag
+      issues: write
+    uses: entur/gha-maven-central/.github/workflows/maven-publish.yml@v1
+    secrets: inherit
+    with:
+      java_distribution: temurin
+      java_version: 21 # match the build JDK
+      push_to_repo: true # write the released version and the next snapshot back to master
+      snapshot: false
+      next_version: ${{ inputs.next_version }}
+      # Build the branch tip, not the commit the run was started on.
+      git_ref: ${{ github.ref_name }}
+
+  # JReleaser does not tag (skipTag in pom.xml), so tag the release commit here.
+  tag-release:
+    needs: publish-release
+    name: Tag release on GitHub
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Create and push release tag
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # publish-release has pushed the release and next-SNAPSHOT commits,
+          # so tag from the branch tip, not from the commit the run started on.
+          git fetch --quiet origin "$BRANCH"
+          line=$(git log FETCH_HEAD --grep='Bump current version to' --format='%H %s' \
+                 | grep -v -- '-SNAPSHOT' | head -1 || true)
+          [ -n "$line" ] || { echo "::error::no release bump commit found"; exit 1; }
+          sha=${line%% *}
+          version=$(printf '%s\n' "$line" | sed -E 's/.*Bump current version to ([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
+          tag="v${version}"
+          if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null 2>&1; then
+            echo "Tag ${tag} already exists; nothing to do."
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${tag}" -m "Release ${tag}" "${sha}"
+          git push origin "${tag}"
+          echo "Tagged ${tag} at ${sha}" >> "$GITHUB_STEP_SUMMARY"

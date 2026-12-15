@@ -63,9 +63,9 @@ mvn validate
 ## CI/CD
 
 GitHub Actions workflows in `.github/workflows/`:
-- `deploy.yml`: Main build, test, Sonar scan, and snapshot publishing
-- Release workflows: GitFlow-based release management
-- Publishes to Maven Central via JReleaser
+- `deploy.yml` ("Build"): build, test and Sonar scan. Pushes do not publish anything.
+- `release.yml` ("Release to Maven Central"): a person runs it to release. On `master` it uses `entur/gha-maven-central` with a `patch`, `minor` or `major` increment. The `v2.0.15` and `v2.0.16` branches have their own `release.yml` that increments the fourth digit (2.0.16.x).
+- `skipTag` is `true`: the `tag-release` job tags, because JReleaser cannot push tags over the deploy key's SSH remote.
 
 ## Testing
 

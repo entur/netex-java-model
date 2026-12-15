@@ -241,7 +241,7 @@
                             </deploy>
                             <release>
                                 <github>
-                                    <skipTag>false</skipTag>
+                                    <skipTag>true</skipTag>
                                     <skipRelease>true</skipRelease>
                                 </github>
                             </release>
