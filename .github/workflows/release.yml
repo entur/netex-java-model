@@ -1,0 +1,167 @@
+name: Release to Maven Central
+
+# Manual release of the NeTEx 1.x model (netex-java-model 2.0.<NeTEx minor>.<fix>) from this branch.
+# Pushes only build. Each run releases the next fourth digit, for example 2.0.16.4.
+# gha-maven-central only handles three-part versions, so this workflow sets the versions itself.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref_name }}
+
+permissions:
+  contents: read
+
+jobs:
+  release-version:
+    if: startsWith(github.ref, 'refs/heads/v2.0.')
+    name: Commit the release version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
+      next_version: ${{ steps.bump.outputs.next_version }}
+      sha: ${{ steps.bump.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Build the branch tip, not the commit the run was started on.
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          java-version: 21
+          distribution: temurin
+          cache: maven
+      - name: Set and push the release version
+        id: bump
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          current=$(mvn -B -q help:evaluate -Dexpression=project.version -DforceStdout)
+          if [[ ! "$current" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\.([0-9]+)(-SNAPSHOT)?$ ]]; then
+            echo "::error::Expected a version like 2.0.16.4-SNAPSHOT, found $current"
+            exit 1
+          fi
+          base=${BASH_REMATCH[1]}
+          fix=${BASH_REMATCH[2]}
+          # A version without -SNAPSHOT is already released: release the next one.
+          if [ -z "${BASH_REMATCH[3]}" ]; then fix=$((fix + 1)); fi
+          version="$base.$fix"
+          mvn -B -q versions:set -DnewVersion="$version" -DgenerateBackupPoms=false
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore(bump): Bump current version to $version [skip ci]"
+          git push origin "HEAD:$BRANCH"
+          {
+            echo "version=$version"
+            echo "next_version=$base.$((fix + 1))-SNAPSHOT"
+            echo "sha=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+  publish-release:
+    needs: release-version
+    name: Publish release to Maven Central
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      JRELEASER_MAVENCENTRAL_URL: "https://central.sonatype.com/api/v1/publisher"
+      JRELEASER_DEPLOY_MAVEN_MAVENCENTRAL_ACTIVE: "RELEASE"
+      JRELEASER_DEPLOY_MAVEN_NEXUS2_ACTIVE: "SNAPSHOT"
+      JRELEASER_NEXUS2_URL: "https://ossrh-staging-api.central.sonatype.com/service/local"
+      JRELEASER_NEXUS2_SNAPSHOT_URL: "https://central.sonatype.com/repository/maven-snapshots"
+      JRELEASER_OVERWRITE: true
+      JRELEASER_UPDATE: true
+      JRELEASER_GIT_ROOT_SEARCH: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-version.outputs.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          java-version: 21
+          distribution: temurin
+          cache: maven
+      - name: Install xmlstarlet
+        run: |
+          sudo rm -rf /var/lib/apt/lists/*
+          sudo apt-get update
+          sudo apt-get -y install xmlstarlet
+      - name: JReleaser Release to Maven Central
+        uses: entur/ror-gha-workflows/.github/actions/jreleaser-release@v1
+        with:
+          version: ${{ needs.release-version.outputs.version }}
+          version_tag_prefix: v
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          sonatype_username: ${{ secrets.SONATYPE_AUTH_USER }}
+          sonatype_password: ${{ secrets.SONATYPE_AUTH_TOKEN }}
+          gpg_public_key: ${{ secrets.SONATYPE_GPG_KEY_PUBLIC }}
+          gpg_secret_key: ${{ secrets.SONATYPE_GPG_KEY }}
+          gpg_passphrase: ${{ secrets.SONATYPE_GPG_KEY_PASSWORD }}
+      - name: Upload Build Reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jreleaser-reports
+          path: |
+            **/target/site
+            **/target/reports/
+            **/target/surefire-reports
+
+  # JReleaser does not tag (skipTag in pom.xml), so tag the release commit here.
+  tag-release:
+    needs: [release-version, publish-release]
+    name: Tag release on GitHub
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Create and push release tag
+        env:
+          VERSION: ${{ needs.release-version.outputs.version }}
+          SHA: ${{ needs.release-version.outputs.sha }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null 2>&1; then
+            echo "Tag ${tag} already exists; nothing to do."
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${tag}" -m "Release ${tag}" "${SHA}"
+          git push origin "${tag}"
+          echo "Tagged ${tag} at ${SHA}" >> "$GITHUB_STEP_SUMMARY"
+
+  next-version:
+    needs: [release-version, publish-release]
+    name: Commit the next snapshot version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          java-version: 21
+          distribution: temurin
+          cache: maven
+      - name: Set and push the next snapshot version
+        env:
+          BRANCH: ${{ github.ref_name }}
+          NEXT_VERSION: ${{ needs.release-version.outputs.next_version }}
+        run: |
+          set -euo pipefail
+          mvn -B -q versions:set -DnewVersion="$NEXT_VERSION" -DgenerateBackupPoms=false
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore(bump): Bump current version to $NEXT_VERSION [skip ci]"
+          git push origin "HEAD:$BRANCH"
